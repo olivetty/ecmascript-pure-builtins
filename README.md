@@ -2,10 +2,20 @@
 
 The parts of JavaScript's standard library that need no interpreter, as pure Rust functions on UTF-16 code units and
 `f64`: **BigInt**, the conversions between a **Number** and its text, **Math**, **JSON** (`parse` and `stringify`) and
-**Date** (the time arithmetic, the text of a date, and `Date.parse` with the legacy formats that pages rely on).
+**Date** (the time arithmetic, the text of a date, and `Date.parse` with the legacy formats that pages rely on). No
+dependencies, no `unsafe`, and Rattle's compiler proves it memory-safe for any input (see "Built with Rattle").
 
-The yardstick is Node (V8): each module comes with a tool that gives Node and this crate the same random cases and
-compares the answers. No dependencies; no `unsafe`. It builds with cargo and with [Rattle](https://github.com/anthropics/rattle), whose compiler proves it memory safe (see "Built with Rattle").
+Each module was held against Node 26.7.0 (V8) on random cases: **BigInt, Number and Date on 900,000 cases each, JSON on
+300,000, with no difference**; the `Math` functions that the language fixes to the bit on 338,247 cases, with no
+difference. `Date.parse` is a port of V8's `DateParser`: of the 423,587 strings that were given to it, about 43% were dates (ISO and
+the legacy formats that real pages write) and most of the others were one or two edits from one, and it answered as V8
+does on every one. The comparison also found a bug in Node itself (26.7.0's `JSON.parse` is not deterministic: see
+"Measured") and a loss of precision in Rust's `f64::atanh` (10^14 units in the last place away from V8 near -1; here it is
+fdlibm's algorithm).
+
+Adapted from [Lumen](https://github.com/lucid-softworks/lumen) (BigInt, the logic of `parseFloat` and `parseInt`), V8
+(`Date.parse`, `hypot`, the printer of a number in a radix) and fdlibm (`atanh`); the rest is written from ECMA-262.
+It builds with cargo and with [Rattle](https://github.com/anthropics/rattle).
 
 ```rust
 use ecmascript_pure_builtins::{bigint::BigInt, date, json, number};
@@ -51,42 +61,37 @@ Only that nightly was tried. With Rattle: clone it, put `common --override_modul
 `user.bazelrc` (not in git), and run `bazel build //:ecmascript_pure_builtins`. The comparisons with Node need `node`
 and `python3`.
 
-## What is checked
+## Measured
 
 `cargo test` (in both the debug and the release profile, so with overflow checks) runs the table of cases of each module:
 answers that Node gave when the cases were written.
 
-Run for this repository, against Node 26.7.0 on Linux x86-64, with a Rust nightly (`nightly-2026-08-15`), with seeds 31, 32
-and 33 (`tools/compare_*.py`, 300,000 cases for each seed, 100,000 for `json`; the log is not in the repository):
+Against Node 26.7.0 on Linux x86-64, with a Rust nightly (`nightly-2026-08-15`), seeds 31, 32 and 33
+(`tools/compare_*.py`, 300,000 cases for each seed, 100,000 for `json`; the logs are not in the repository):
 
 | Module | Cases | Differences |
 |---|---|---|
-| bigint | 900,000 (add, sub, mul, div, rem, pow, shifts, bit operations, `asIntN`, `asUintN`, conversions, comparisons, text in any radix, parsing), with numbers up to some thousands of bits and the edges around powers of two | 0 |
-| number | 900,000 (all of the above, from random bit patterns, short decimals where `toFixed` has ties, powers of two and ten and their neighbours, and strings written in many ways) | 0 |
-| date | 900,000, of which 423,587 are strings given to `Date.parse` (about 43% of them are dates, and most of the others are one or two edits from one), run with `TZ=UTC` | 0 |
-| json | 300,000 texts (random trees with random white space, every kind of escape, lone surrogates, and each text again with one or two edits) | 0 |
-| math | 900,000, of which 338,247 are of the functions that the language fixes to the bit, and 561,753 of the others (below) | 0 on the 338,247 |
+| bigint | 900,000 (add, sub, mul, div, rem, pow, shifts, bit operations, `asIntN`, `asUintN`, conversions, comparisons, text in any radix, parsing), with numbers up to some thousands of bits and the edges around powers of two | **0** |
+| number | 900,000 (from random bit patterns, short decimals where `toFixed` has ties, powers of two and ten and their neighbours, and strings written in many ways) | **0** |
+| date | 900,000, of which 423,587 are strings given to `Date.parse` (about 43% of them are dates, and most of the others are one or two edits from one), run with `TZ=UTC` | **0** |
+| json | 300,000 texts (random trees with random white space, every kind of escape, lone surrogates, and each text again with one or two edits) | **0** |
+| math, exact | 338,247 cases of the functions that the language fixes to the bit | **0** |
+| math, elementary | 561,753 cases of `sin`, `exp` and the others that the language calls "implementation-approximated" | 96.97% bit for bit; 3.02% (16,988) one unit in the last place away; 14 two away; 1 three away |
 
-Node 26.7.0 is **not deterministic on `JSON.parse`**: in rare runs a key written with an escape (`"\u0063"`, `"\n"`) is
-read as a single backslash. `tools/compare_json.py` runs Node twice and asks Python's `json` module to settle the
-cases where they differ. In these 300,000 texts that happened in 3 cases (2 where Node's answer was wrong by Python's
-parser, 1 where Node's two runs differ), and the crate agreed with the right answer each time. This was not reported to
-the Node project.
+**A bug of Node's.** Node 26.7.0 is not deterministic on `JSON.parse`: in rare runs a key written with an escape
+(`"\u0063"`, `"\n"`) is read as a single backslash. `tools/compare_json.py` runs Node twice and asks Python's `json`
+module to settle the cases where they differ. In these 300,000 texts that happened in 3 cases (2 where Node's answer was
+wrong by Python's parser, 1 where Node's two runs differ), and the crate agreed with the right answer each time. It was
+reproduced by an independent run of the same cases; it has not been reported to the Node project.
 
-**Math: the elementary functions are not bit for bit V8's.** `sin`, `exp`, `pow`'s kin and the others (the ones the
-language calls "implementation-approximated") call Rust's `f64` methods, which call the platform's C library; V8 has its
-own port of fdlibm. On 561,753 cases (three seeds, glibc on Linux) 96.97% were the same bit for bit, 3.02% (16,988)
-were one unit in the last place away, 14 were two away and 1 was three away (`tanh(0.5157665673570757)`, which the tool counts as a failure: it allows two); NaN, the infinities
-and the signed zeros agreed on every case. The result depends on the C library of the machine, and only glibc was
-tried. A page that prints `Math.sin(1)` to 17 digits can read another last digit. `atanh` is computed here as fdlibm
-does, because Rust's `f64::atanh` was 10^14 units in the last place away from V8 near -1 (see CHANGES.md).
+**Math, the elementary functions.** They call Rust's `f64` methods, which call the platform's C library; V8 has its own
+port of fdlibm. NaN, the infinities and the signed zeros agreed on every case. The result depends on the C library, and
+only glibc was tried. The case that is three away is `tanh(0.5157665673570757)`, which the tool counts as a failure since it
+allows two. `atanh` is computed as fdlibm does, because Rust's `f64::atanh` computes `0.5 * ((2x) / (1 - x)).ln_1p()` on the
+signed value and was up to 97,551,793,252,584 units in the last place away from V8's answer (17 cases of 100,000, found by this
+comparison); on 28,135 `atanh` cases of three seeds, 28,134 answers are the same bit for bit and 1 is one unit away.
 
-Measured earlier, in the project this code was taken from, and **not run again here** (it was built there with another
-compiler, and the numbers are in the notes of that project, not in this repository): 4 x 250,000 BigInt cases and
-division on every combination of edge limbs (19,393,472 divisions, none wrong); 8 to 10 million number cases; 1,200,000
-`Date` cases; 14 of 15 deliberately planted bugs in `Date` refused by the tables or the comparison (the 15th changes
-nothing observable); and cargo-fuzz runs on all five modules (between 774,891 and 40,674,636 runs each) with no crash.
-The fuzz targets are not in this repository.
+Reproduce:
 
 ```bash
 cargo build --release --example lines
@@ -94,19 +99,30 @@ python3 -I tools/compare_bigint.py target/release/examples/lines /path/to/node -
 ```
 (the same for `number`, `math`, `json` and `date`).
 
-## What it is not
+Measured earlier, in the project this code was taken from, and not run again here (it was built there with another
+compiler, and the numbers are in the notes of that project, not in this repository): 4 x 250,000 BigInt cases and
+division on every combination of edge limbs (19,393,472 divisions, none wrong); 8 to 10 million number cases; 1,200,000
+`Date` cases; 14 of 15 deliberately planted bugs in `Date` refused by the tables or the comparison (the 15th changes
+nothing observable); and cargo-fuzz runs on all five modules (between 774,891 and 40,674,636 runs each) with no crash.
+The fuzz targets are not in this repository.
 
-- Not an engine: nothing here runs JavaScript. A caller that has an interpreter calls these functions for the built-ins.
-- Not tuned for speed. The only timing given is that of a BigInt product at the size limit (README table above and `bigint.rs`).
-- `json::stringify` with a gap on a very deep tree writes an output whose size grows with the square of the depth, and
-  has no bound on it (V8 throws at its maximum string length): a tree 2^20 levels deep did not finish in 5 s.
+## Limits
+
+- This is no engine: nothing here runs JavaScript. A caller that has an interpreter calls these functions for the
+  built-ins. `json` has no `reviver`, `replacer` or `toJSON`, which need one; `math` has no `random` and no `sumPrecise`.
+- `date`: the local zone is UTC, like Node under `TZ=UTC`; there are no zones with rules, no `toLocale*String` and no
+  `Intl`. The legacy `Date.parse` formats are V8's, quirks included (a date of two parts gets the year 2001; a NUL ends
+  the text), because pages written against V8 read them so.
+- `bigint` stops at 2^20 bits, where V8's bound is about 2^30; its multiplication is the schoolbook one (the product of
+  two numbers of 2^19 bits took 64 ms and the division of that product by one of them 44 ms, in one run of a release
+  build). No other timing is given.
+- `json`: the depth is at most 2^20. `json::stringify` with a gap on a very deep tree writes an output whose size grows
+  with the square of the depth, with no bound on it (V8 throws at its maximum string length): a tree 2^20 levels deep did
+  not finish in 5 s.
 - The functions that take a radix or a precision (`to_string_radix`, `to_precision`, `BigInt::parse_digits`) panic when it
   is out of the language's range; the caller makes the `RangeError` first.
-- Not a full `Date`: the local zone is UTC, and `toLocale*String` and `Intl` are not here. The legacy `Date.parse`
-  formats are V8's, quirks included (a date of two parts gets the year 2001; a NUL ends the text), because pages
-  written against V8 read them so.
-- Tested with `nightly-2026-08-15` only. The code uses no `#![feature]`, but it has not been built with a stable
-  toolchain.
+- The elementary `Math` functions depend on the platform's C library (above).
+- Only `nightly-2026-08-15` was tried. The code uses no `#![feature]`.
 
 ## Built with Rattle
 
