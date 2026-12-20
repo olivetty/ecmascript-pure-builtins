@@ -1,0 +1,8 @@
+The algorithm of `atanh` in src/math.rs is the one of fdlibm's e_atanh.c, whose notice is:
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunSoft, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.

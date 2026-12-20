@@ -1,0 +1,17 @@
+[package]
+name = "ecmascript-pure-builtins"
+version = "0.1.0"
+edition = "2021"
+description = "BigInt, number-to-text and text-to-number, Math, JSON and Date (with V8's Date.parse) of JavaScript, as pure Rust functions"
+license = "MIT AND BSD-3-Clause AND SunPro"
+repository = "https://github.com/olivetty/ecmascript-pure-builtins"
+readme = "README.md"
+keywords = ["javascript", "ecmascript", "bigint", "json", "date"]
+categories = ["parser-implementations", "mathematics"]
+
+[lib]
+path = "src/lib.rs"
+
+[[example]]
+name = "lines"
+path = "examples/lines.rs"
